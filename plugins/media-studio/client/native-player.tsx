@@ -1,0 +1,190 @@
+// 휴대폰 앱용 재생기.
+// 휴대폰 앱에는 브라우저 재생 기능이 없어서, 앱 안에 들어 있는 웹 화면을 빌려 쓴다.
+// 플러그인이 받는 DocumentFrame은 안에서 진짜 WebView를 만들어 돌려주므로,
+// 그것을 함수처럼 불러 WebView 부품만 꺼낸 뒤 JavaScript를 켜고 직접 띄운다.
+// 파일은 서버에서 조각으로 받아 웹 화면 안에서 하나로 합치고, 기기 기본 플레이어로 튼다.
+import type { PluginTheme } from "@getpaseo/plugin";
+import { useRpc } from "@getpaseo/plugin/client";
+import { DocumentFrame, Icon } from "@getpaseo/plugin/client/ui";
+import { createElement, useRef, useState } from "react";
+import { Pressable, Text, View } from "react-native";
+import { formatBytes } from "../shared/media";
+import { pageHtml } from "../shared/native-page";
+import { directRpc, pieceRpc, type MediaInfo } from "../shared/rpc";
+
+/** 한 번에 받는 조각 크기와, 동시에 받는 조각 수. */
+const PIECE_BYTES = 1024 * 1024;
+const PARALLEL = 6;
+
+/** DocumentFrame 안의 WebView 부품을 꺼낸다. 매번 같은 순서로 불러야 해서 hook처럼 쓴다. */
+function useWebViewType(): unknown {
+  const frame = DocumentFrame as any;
+  const call = typeof frame === "function" ? frame : frame?.render ?? frame?.type;
+  if (typeof call !== "function") return null;
+  return call({ url: "file:///media-studio.html" }, null)?.type ?? null;
+}
+
+const TYPES: Record<string, string> = {
+  mp4: "video/mp4", m4v: "video/mp4", mov: "video/quicktime", webm: "video/webm",
+  mp3: "audio/mpeg", m4a: "audio/mp4", aac: "audio/aac", wav: "audio/wav", ogg: "audio/ogg", flac: "audio/flac",
+};
+
+export function NativePlayer({ theme, info, cwd, inline }: { theme: PluginTheme; info: MediaInfo; cwd?: string | null; inline: boolean }) {
+  const WebView = useWebViewType();
+  const web = useRef<any>(null);
+  const piece = useRpc(pieceRpc);
+  const [state, setState] = useState<"idle" | "loading" | "ready" | "error">("idle");
+  const [got, setGot] = useState(0);
+  const [error, setError] = useState("");
+  const [timing, setTiming] = useState("");
+  // 웹 화면이 다 뜨기 전에 받은 조각은 여기 모아 뒀다가 뜬 뒤에 넘긴다.
+  const pageReady = useRef(false);
+  const queue = useRef<string[]>([]);
+  const fetched = useRef<Promise<void> | null>(null);
+  const began = useRef(0);
+
+  const ext = info.name.split(".").pop()?.toLowerCase() ?? "";
+  const tag = info.hasVideo ? "video" : "audio";
+  const type = TYPES[ext] ?? (tag === "video" ? "video/mp4" : "audio/mpeg");
+  const height = tag === "audio" ? 64 : inline ? 220 : 320;
+  const colors = theme.colors;
+
+  const send = (code: string) => {
+    if (pageReady.current) web.current?.injectJavaScript(code + ";true;");
+    else queue.current.push(code);
+  };
+
+  // 서버에서 조각을 여러 개 동시에 받는다. 웹 화면에는 순서대로 넘긴다.
+  const fetchAll = () => {
+    if (fetched.current) return fetched.current;
+    began.current = Date.now();
+    fetched.current = (async () => {
+      began.current = Date.now();
+      const size = info.size;
+      const count = Math.max(1, Math.ceil(size / PIECE_BYTES));
+      const done: (string | undefined)[] = new Array(count);
+      let next = 0;
+      let sent = 0;
+      let bytes = 0;
+      let netMs = 0;
+      let injectMs = 0;
+      const flush = () => {
+        while (sent < count && done[sent] !== undefined) {
+          const t = Date.now();
+          send(`addPart(${sent},"${done[sent]}")`);
+          injectMs += Date.now() - t;
+          done[sent] = "";
+          sent += 1;
+        }
+      };
+      const worker = async () => {
+        while (next < count) {
+          const index = next++;
+          const t = Date.now();
+          const got = await piece({ path: info.path, cwd, offset: index * PIECE_BYTES, length: PIECE_BYTES });
+          netMs += Date.now() - t;
+          done[index] = got.base64;
+          bytes += Math.floor((got.base64.length * 3) / 4);
+          setGot(Math.min(size, bytes));
+          flush();
+        }
+      };
+      await Promise.all(Array.from({ length: Math.min(PARALLEL, count) }, worker));
+      send("finish()");
+      const total = Date.now() - began.current;
+      setTiming(`전체 ${total}ms · ${Math.round(size / 1024 / (total / 1000))}KB/s · 조각 평균 ${Math.round(netMs / count)}ms · 넘기기 ${injectMs}ms`);
+    })();
+    fetched.current.then(
+      () => setState("ready"),
+      (e) => {
+        fetched.current = null;
+        setError(e instanceof Error ? e.message : String(e));
+        setState("error");
+      },
+    );
+    return fetched.current;
+  };
+
+  const directUrls = useRpc(directRpc);
+  const [phase, setPhase] = useState("");
+  const relay = () => {
+    setPhase("중계로 받는 중");
+    void fetchAll();
+  };
+  const onMessage = (event: { nativeEvent: { data: string } }) => {
+    if (event.nativeEvent.data === "direct-ok") {
+      setState("ready");
+      setTiming(`와이파이로 바로 연결 (${Date.now() - began.current}ms)`);
+    } else if (event.nativeEvent.data === "direct-fail") relay();
+  };
+
+  // 누르기 전에는 아무것도 받지 않는다. 누르면 와이파이로 바로 받기를 먼저 해 보고, 안 되면 중계로 받는다.
+  const start = () => {
+    if (state === "loading" || state === "ready") return;
+    setState("loading");
+    setGot(0);
+    began.current = Date.now();
+    setPhase("연결 확인 중");
+    directUrls({ path: info.path, cwd }).then(
+      ({ urls }) => (urls.length ? send(`tryDirect(${JSON.stringify(urls)})`) : relay()),
+      () => relay(),
+    );
+  };
+
+  if (!WebView) return <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>이 앱에서는 재생할 수 없어요.</Text>;
+
+  return (
+    <View style={{ gap: 6 }}>
+      <View style={{ height, borderRadius: 8, overflow: "hidden", backgroundColor: "#000" }}>
+        {state !== "idle"
+          ? createElement(WebView as any, {
+              ref: web,
+              style: { flex: 1, backgroundColor: "#000" },
+              source: { html: pageHtml(tag, type), baseUrl: "about:blank" },
+              originWhitelist: ["*"],
+              javaScriptEnabled: true,
+              allowsInlineMediaPlayback: true,
+              allowsFullscreenVideo: true,
+              mediaPlaybackRequiresUserAction: false,
+              scrollEnabled: false,
+              onMessage,
+              onLoadEnd: () => {
+                pageReady.current = true;
+                for (const code of queue.current.splice(0)) web.current?.injectJavaScript(code + ";true;");
+              },
+            })
+          : null}
+        {state !== "ready" ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="재생 준비"
+            onPress={start}
+            style={{ position: "absolute", left: 0, right: 0, top: 0, bottom: 0, alignItems: "center", justifyContent: "center", backgroundColor: "#000", gap: 8 }}
+          >
+            {state === "loading" ? null : (
+              <>
+                <View style={{ width: 52, height: 52, borderRadius: 26, backgroundColor: "rgba(255,255,255,0.15)", alignItems: "center", justifyContent: "center" }}>
+                  <Icon name={state === "error" ? "RotateCcw" : "Play"} size={22} color="#fff" />
+                </View>
+                <Text style={{ color: "#fff", fontSize: 12 }}>
+                  {state === "error" ? `실패: ${error} (눌러서 다시)` : `${info.name} · ${formatBytes(info.size)}`}
+                </Text>
+              </>
+            )}
+            {state === "loading" ? (
+              <View style={{ position: "absolute", left: 12, right: 12, bottom: 12, gap: 6 }}>
+                <Text style={{ color: "#fff", fontSize: 11 }}>
+                  {phase} · {formatBytes(got)} / {formatBytes(info.size)}
+                </Text>
+                <View style={{ height: 4, borderRadius: 2, backgroundColor: "rgba(255,255,255,0.2)", overflow: "hidden" }}>
+                  <View style={{ height: 4, width: `${Math.round((got / Math.max(1, info.size)) * 100)}%`, backgroundColor: colors.accent }} />
+                </View>
+              </View>
+            ) : null}
+          </Pressable>
+        ) : null}
+      </View>
+      {timing ? <Text style={{ color: colors.foregroundMuted, fontSize: 11 }}>{timing}</Text> : null}
+    </View>
+  );
+}

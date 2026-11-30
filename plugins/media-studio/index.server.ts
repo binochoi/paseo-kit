@@ -5,6 +5,9 @@ import v8 from "node:v8";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
 import { formatTimecode } from "./shared/media";
 import {
+  directRpc,
+  CHUNK_BYTES,
+  pieceRpc,
   downloadCloseRpc,
   downloadOpenRpc,
   downloadReadRpc,
@@ -50,10 +53,11 @@ import {
   locate,
   sshAliases,
 } from "./server/hosts";
-import { probe } from "./server/probe";
+import { probe, statLocated } from "./server/probe";
 import { filmstrip, frame, framePng, image, poster, waveform } from "./server/stills";
 import { createStreamer } from "./server/stream";
 import { createTransfers } from "./server/transfer";
+import { createDirectServer } from "./server/direct";
 
 // The plugin process validates every daemon message with one generated function of about 11 MB
 // (`safeParse_WSOutboundMessageSchema` in @getpaseo/protocol). Once it is hot, V8's Maglev compiler
@@ -172,6 +176,19 @@ export default function contribute(server: PluginServerContext) {
     await transfers.abort(uploadId);
     return {};
   });
+  const direct = createDirectServer();
+  server.handle(directRpc, async ({ path: file, cwd }) => {
+    const location = await locate(file, cwd);
+    return { urls: location.host.remote ? [] : await direct.urlsFor(location.path) };
+  });
+  // 휴대폰 재생기: 한 번 왕복으로 한 조각을 준다.
+  server.handle(pieceRpc, async ({ path: file, cwd, offset, length: want }) => {
+    const location = await locate(file, cwd);
+    const { size } = await statLocated(location);
+    const length = Math.max(0, Math.min(want ?? CHUNK_BYTES, size - offset));
+    const data = length ? await location.host.readRange(location.path, offset, length) : Buffer.alloc(0);
+    return { base64: data.toString("base64"), size };
+  });
   server.handle(downloadOpenRpc, async ({ path: file, cwd }) => transfers.openDownload(await locate(file, cwd)));
   server.handle(downloadReadRpc, (input) => transfers.readDownload(input));
   server.handle(downloadCloseRpc, ({ transferId }) => {
@@ -190,6 +207,7 @@ export default function contribute(server: PluginServerContext) {
   registerAgentFeatures(server, () => current);
 
   return async () => {
+    direct.close();
     unsubscribe();
     stopTrimmer();
     streamer.dispose();

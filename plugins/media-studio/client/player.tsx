@@ -3,7 +3,8 @@ import { useRpc, useSettings, useTranslation } from "@getpaseo/plugin/client";
 import { Icon, Modal, TextInput, copyText, useToast } from "@getpaseo/plugin/client/ui";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ActivityIndicator, Image, Pressable, ScrollView, Text, View } from "react-native";
+import { ActivityIndicator, Image, Platform, Pressable, ScrollView, Text, View } from "react-native";
+import { NativePlayer } from "./native-player";
 import { formatBytes, formatDuration, formatFps, formatTimecode, formatTimecodeShort, parseTimecode, relativeTo, snapToFrame } from "../shared/media";
 import { imageRpc, loudnessRpc, streamCloseRpc, streamOpenRpc, streamReadRpc, type MediaInfo, type Quality, type ReviewNote } from "../shared/rpc";
 import { settingsDefinition } from "../shared/settings";
@@ -77,6 +78,8 @@ export function MediaViewer(props: ViewerProps) {
   }
   const info = probe.data;
   if (info.kind === "image") return <ImageViewer {...props} info={info} />;
+  // 휴대폰 앱은 브라우저 재생 기능이 없어서 따로 만든 재생기를 쓴다.
+  if (Platform.OS !== "web") return <NativePlayer theme={props.theme} info={info} cwd={props.cwd} inline={props.variant === "inline"} />;
   return <Player key={`${info.path}:${info.modifiedAt}`} {...props} info={info} />;
 }
 

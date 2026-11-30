@@ -318,3 +318,17 @@ export const projectSummaryRpc = defineRpc({
   }),
   output: z.object({ projects: z.array(projectSummarySchema) }),
 });
+
+/** 휴대폰 재생기용: 열고 닫는 단계 없이 한 번에 한 조각을 읽는다. 파일 크기도 같이 준다. */
+export const pieceRpc = defineRpc({
+  name: "media.piece",
+  input: z.object({ ...fileRef, offset: z.number().int().nonnegative(), length: z.number().int().positive().max(CHUNK_BYTES).optional() }),
+  output: z.object({ base64: z.string(), size: z.number() }),
+});
+
+/** 같은 와이파이에서 휴대폰이 바로 받을 주소들. 원격(SSH) 파일은 빈 목록. */
+export const directRpc = defineRpc({
+  name: "media.direct",
+  input: z.object(fileRef),
+  output: z.object({ urls: z.array(z.string()) }),
+});

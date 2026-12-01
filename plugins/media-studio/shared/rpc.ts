@@ -135,6 +135,8 @@ export const streamOpenRpc = defineRpc({
     quality: qualitySchema,
     /** Whether this client's MediaSource plays H.264 and AAC, so the daemon may send video as it is. */
     h264: z.boolean(),
+    /** false: never send a re-encoded bridge, so every session keeps the same format. */
+    bridge: z.boolean().optional(),
   }),
   output: z.object({
     sessionId: z.string(),

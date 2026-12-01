@@ -2,15 +2,16 @@
 // 휴대폰 앱에는 브라우저 재생 기능이 없어서, 앱 안에 들어 있는 웹 화면을 빌려 쓴다.
 // 플러그인이 받는 DocumentFrame은 안에서 진짜 WebView를 만들어 돌려주므로,
 // 그것을 함수처럼 불러 WebView 부품만 꺼낸 뒤 JavaScript를 켜고 직접 띄운다.
-// 파일은 서버에서 조각으로 받아 웹 화면 안에서 하나로 합치고, 기기 기본 플레이어로 튼다.
+// 같은 와이파이면 이 컴퓨터에서 바로 받고, 아니면 서버가 보내 주는 조각을 받는 대로 튼다.
+// 웹 화면에 MediaSource가 없는 옛 기기만 파일을 다 받은 뒤에 튼다.
 import type { PluginTheme } from "@getpaseo/plugin";
 import { useRpc } from "@getpaseo/plugin/client";
 import { DocumentFrame, Icon } from "@getpaseo/plugin/client/ui";
-import { createElement, useRef, useState } from "react";
+import { createElement, useEffect, useRef, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { formatBytes } from "../shared/media";
 import { pageHtml } from "../shared/native-page";
-import { directRpc, pieceRpc, type MediaInfo } from "../shared/rpc";
+import { directRpc, pieceRpc, streamCloseRpc, streamOpenRpc, streamReadRpc, type MediaInfo } from "../shared/rpc";
 
 /** 한 번에 받는 조각 크기와, 동시에 받는 조각 수. */
 const PIECE_BYTES = 1024 * 1024;
@@ -106,16 +107,49 @@ export function NativePlayer({ theme, info, cwd, inline }: { theme: PluginTheme;
   };
 
   const directUrls = useRpc(directRpc);
+  const streamOpen = useRpc(streamOpenRpc);
+  const streamRead = useRpc(streamReadRpc);
+  const streamClose = useRpc(streamCloseRpc);
+  const session = useRef<string | null>(null);
   const [phase, setPhase] = useState("");
+  const [tries, setTries] = useState(0);
   const relay = () => {
     setPhase("중계로 받는 중");
     void fetchAll();
   };
+  const fail = (e: unknown) => send(`failed(${JSON.stringify(e instanceof Error ? e.message : String(e))})`);
+  const closeSession = () => {
+    if (session.current) void streamClose({ sessionId: session.current }).catch(() => undefined);
+    session.current = null;
+  };
+  useEffect(() => closeSession, []);
+
+  // 웹 화면이 보내는 부탁을 들어준다. 조각을 달라고 하면 서버에서 받아 다시 넘긴다.
   const onMessage = (event: { nativeEvent: { data: string } }) => {
-    if (event.nativeEvent.data === "direct-ok") {
+    const msg = JSON.parse(event.nativeEvent.data);
+    if (msg.t === "direct-ok") {
       setState("ready");
       setTiming(`와이파이로 바로 연결 (${Date.now() - began.current}ms)`);
-    } else if (event.nativeEvent.data === "direct-fail") relay();
+    } else if (msg.t === "direct-fail") {
+      setPhase("스트리밍 준비 중");
+      send("stream()");
+    } else if (msg.t === "no-stream") relay();
+    else if (msg.t === "step") setPhase(msg.s);
+    else if (msg.t === "open") {
+      closeSession();
+      streamOpen({ path: info.path, cwd, start: msg.at, quality: "auto", h264: msg.h264, bridge: false }).then((s) => {
+        session.current = s.sessionId;
+        send(`opened(${JSON.stringify(s.sessionId)},${s.start},${JSON.stringify(s.mimeType)})`);
+      }, fail);
+    } else if (msg.t === "read") {
+      streamRead({ sessionId: msg.id }).then((r) => send(`data(${JSON.stringify(msg.id)},"${r.base64}",${r.done})`), fail);
+    } else if (msg.t === "playing") {
+      setState("ready");
+      setTiming(`스트리밍 · 첫 화면까지 ${Date.now() - began.current}ms`);
+    } else if (msg.t === "error") {
+      setError(msg.message);
+      setState("error");
+    }
   };
 
   // 누르기 전에는 아무것도 받지 않는다. 누르면 와이파이로 바로 받기를 먼저 해 보고, 안 되면 중계로 받는다.
@@ -123,12 +157,19 @@ export function NativePlayer({ theme, info, cwd, inline }: { theme: PluginTheme;
     if (state === "loading" || state === "ready") return;
     setState("loading");
     setGot(0);
+    // 다시 누를 때는 웹 화면을 새로 띄워 처음부터 한다.
+    if (state === "error") {
+      closeSession();
+      pageReady.current = false;
+      setTries((n) => n + 1);
+    }
     began.current = Date.now();
     setPhase("연결 확인 중");
-    directUrls({ path: info.path, cwd }).then(
-      ({ urls }) => (urls.length ? send(`tryDirect(${JSON.stringify(urls)})`) : relay()),
-      () => relay(),
-    );
+    const stream = () => {
+      setPhase("스트리밍 준비 중");
+      send("stream()");
+    };
+    directUrls({ path: info.path, cwd }).then(({ urls }) => (urls.length ? send(`tryDirect(${JSON.stringify(urls)})`) : stream()), stream);
   };
 
   if (!WebView) return <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>이 앱에서는 재생할 수 없어요.</Text>;
@@ -138,9 +179,10 @@ export function NativePlayer({ theme, info, cwd, inline }: { theme: PluginTheme;
       <View style={{ height, borderRadius: 8, overflow: "hidden", backgroundColor: "#000" }}>
         {state !== "idle"
           ? createElement(WebView as any, {
+              key: tries,
               ref: web,
               style: { flex: 1, backgroundColor: "#000" },
-              source: { html: pageHtml(tag, type), baseUrl: "about:blank" },
+              source: { html: pageHtml(tag, type, info.duration ?? 0), baseUrl: "about:blank" },
               originWhitelist: ["*"],
               javaScriptEnabled: true,
               allowsInlineMediaPlayback: true,

@@ -47,6 +47,8 @@ export interface OpenRequest {
   start: number;
   quality: Quality;
   h264: boolean;
+  /** false면 건너뛸 때 앞부분을 새로 만들지 않고 키프레임부터 그대로 보낸다. 형식이 바뀌면 멈추는 휴대폰용. */
+  bridge?: boolean;
   /** Use VideoToolbox or NVENC when the host has a working one. */
   hardware: boolean;
 }
@@ -339,7 +341,7 @@ export function createStreamer() {
       // daemon encodes just the stretch from the playhead to the next keyframe at near-lossless
       // quality, starting with a keyframe, so the picture appears at once; the app then opens a
       // copy session at that keyframe and plays the original from there.
-      if (keyframe !== null && nextKeyframe !== null && encoder && start - keyframe > BRIDGE_MIN_GAP && nextKeyframe - start >= BRIDGE_MIN_LENGTH) {
+      if (request.bridge !== false && keyframe !== null && nextKeyframe !== null && encoder && start - keyframe > BRIDGE_MIN_GAP && nextKeyframe - start >= BRIDGE_MIN_LENGTH) {
         const length = nextKeyframe - start;
         const uhd = (info.height ?? 0) > 1080;
         const args = [

@@ -10,6 +10,7 @@ import path from "node:path";
 const TYPES: Record<string, string> = {
   ".mp4": "video/mp4", ".m4v": "video/mp4", ".mov": "video/quicktime", ".webm": "video/webm",
   ".mp3": "audio/mpeg", ".m4a": "audio/mp4", ".aac": "audio/aac", ".wav": "audio/wav", ".ogg": "audio/ogg", ".flac": "audio/flac",
+  ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp",
 };
 
 export function createDirectServer() {
@@ -35,7 +36,9 @@ export function createDirectServer() {
         if (range[2]) end = range[1] ? Math.min(Number(range[2]), size - 1) : size - 1;
         if (!range[1] && range[2]) start = Math.max(0, size - Number(range[2]));
       }
-      const headers = { "Content-Type": type, "Accept-Ranges": "bytes", "Content-Length": end - start + 1, "Cache-Control": "no-store" };
+      const headers = { "Content-Type": type, "Accept-Ranges": "bytes", "Content-Length": end - start + 1, "Cache-Control": "no-store", "Access-Control-Allow-Origin": "*" } as Record<string, string | number>;
+      // dl=1이면 브라우저가 열지 않고 내려받게 한다.
+      if (url.searchParams.get("dl")) headers["Content-Disposition"] = `attachment; filename*=UTF-8''${encodeURIComponent(path.basename(file))}`;
       if (range) res.writeHead(206, { ...headers, "Content-Range": `bytes ${start}-${end}/${size}` });
       else res.writeHead(200, headers);
       if (req.method === "HEAD") return void res.end();

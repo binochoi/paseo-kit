@@ -13,7 +13,7 @@ import {
   type PendingUpload,
 } from "../shared/rpc";
 import { addTransfer, getPluginClient, notifyUploaded, updateTransfer } from "./state";
-import { SaveCanceledError, base64ToBytes, bytesToBase64, openSaveSink, type WebFile } from "./web";
+import { SaveCanceledError, base64ToBytes, bytesToBase64, openSaveSink, type SaveSink, type WebFile } from "./web";
 
 /** Pieces in flight per upload; enough to fill a link with a 100 ms round trip. */
 const UPLOAD_PARALLEL = 4;
@@ -320,11 +320,11 @@ export async function discardPending(pending: PendingUpload): Promise<void> {
  * know, so a large file can open the browser's save dialog during the gesture. A piece that fails
  * is fetched again after a pause, reopening the download if the daemon forgot it.
  */
-export async function downloadFile(path: string, size: number, cwd?: string | null): Promise<void> {
+export async function downloadFile(path: string, size: number, cwd?: string | null, makeSink: (name: string, size: number) => Promise<SaveSink> = openSaveSink): Promise<void> {
   const name = baseName(path.replace(/^[^/:]+:(?=\/)/, ""));
   let sink;
   try {
-    sink = await openSaveSink(name, size);
+    sink = await makeSink(name, size);
   } catch (error) {
     if (error instanceof SaveCanceledError) return;
     throw error;

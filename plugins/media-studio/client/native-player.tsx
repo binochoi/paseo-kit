@@ -10,6 +10,7 @@ import { DocumentFrame, Icon } from "@getpaseo/plugin/client/ui";
 import { createElement, useEffect, useRef, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { formatBytes } from "../shared/media";
+import { ShareButton } from "./share";
 import { pageHtml } from "../shared/native-page";
 import { directRpc, pieceRpc, streamCloseRpc, streamOpenRpc, streamReadRpc, type MediaInfo } from "../shared/rpc";
 
@@ -226,7 +227,10 @@ export function NativePlayer({ theme, info, cwd, inline }: { theme: PluginTheme;
           </Pressable>
         ) : null}
       </View>
-      {timing ? <Text style={{ color: colors.foregroundMuted, fontSize: 11 }}>{timing}</Text> : null}
+      <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+        <Text numberOfLines={1} style={{ color: colors.foregroundMuted, fontSize: 11, flex: 1 }}>{timing}</Text>
+        <ShareButton theme={theme} info={info} cwd={cwd} size="sm" />
+      </View>
     </View>
   );
 }

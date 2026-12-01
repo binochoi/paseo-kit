@@ -15,6 +15,7 @@ import { NotesList, useNotes } from "./notes";
 import { ReviewBox } from "./review";
 import { Timeline } from "./timeline";
 import { downloadFile } from "./transfers";
+import { ShareButton } from "./share";
 import { Badge, Group, IconButton, Kbd, Message, NO_OUTLINE, TextToggle } from "./ui";
 import {
   StreamPlayer,
@@ -806,6 +807,7 @@ function Player({ theme, compact, info, workspaceId, workspaceRoot, agentId, var
               {compare ? <IconButton theme={theme} icon="ArrowLeftRight" label={t("viewer.compare", { name: compare.name })} onPress={flipToCompare} /> : null}
               <IconButton theme={theme} icon="Copy" label={t("viewer.copyPath")} onPress={copyPath} />
               {isWeb ? <IconButton theme={theme} icon="Download" label={t("viewer.download")} onPress={download} /> : null}
+              <ShareButton theme={theme} info={info} />
               {streaming ? <IconButton theme={theme} icon="Keyboard" label={t("shortcuts.title")} onPress={() => setShortcutsOpen(true)} /> : null}
             </>
           }
@@ -984,6 +986,7 @@ function Player({ theme, compact, info, workspaceId, workspaceRoot, agentId, var
           <>
             <IconButton theme={theme} icon="MessageSquarePlus" size="sm" active={showNote} label={t("viewer.note")} onPress={() => setShowNote((value) => !value)} />
             {isWeb ? <IconButton theme={theme} icon="Download" size="sm" label={t("viewer.download")} onPress={download} /> : null}
+            <ShareButton theme={theme} info={info} size="sm" />
             {onOpenInPanel ? <IconButton theme={theme} icon="PanelRightOpen" size="sm" label={t("viewer.openInPanel")} onPress={() => onOpenInPanel(info.path)} /> : null}
           </>
         ) : null}
@@ -1098,6 +1101,7 @@ function ImageViewer({ theme, compact, info, workspaceId, workspaceRoot, agentId
         />
       ) : null}
       {isWeb ? <IconButton theme={theme} icon="Download" label={t("viewer.download")} onPress={download} size={inline ? "sm" : "md"} /> : null}
+      <ShareButton theme={theme} info={info} size={inline ? "sm" : "md"} />
       {onOpenInPanel ? <IconButton theme={theme} icon="PanelRightOpen" size="sm" label={t("viewer.openInPanel")} onPress={() => onOpenInPanel(info.path)} /> : null}
     </>
   );

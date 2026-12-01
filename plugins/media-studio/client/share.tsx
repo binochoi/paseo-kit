@@ -182,7 +182,7 @@ function NativeShare({ theme, target, cwd, onClose }: { theme: PluginTheme; targ
 }
 
 /** 웹: 폴더를 한 번 고르면 그 안에 다 쓴다. 폴더를 고를 수 없는 브라우저는 하나씩 내려받는다. */
-async function saveAllOnWeb(files: { path: string; size: number }[], cwd?: string | null): Promise<void> {
+async function saveAllOnWeb(files: { path: string; size?: number }[], cwd?: string | null): Promise<void> {
   let dir: any = null;
   try {
     dir = (await web.showDirectoryPicker?.({ mode: "readwrite" })) ?? null;
@@ -191,29 +191,77 @@ async function saveAllOnWeb(files: { path: string; size: number }[], cwd?: strin
   }
   for (const file of files) {
     if (!dir) {
-      await downloadFile(file.path, file.size, cwd);
+      await downloadFile(file.path, file.size ?? 0, cwd);
       continue;
     }
-    await downloadFile(file.path, file.size, cwd, async (name) => {
+    await downloadFile(file.path, file.size ?? 0, cwd, async (name) => {
       const writable = await (await dir.getFileHandle(name, { create: true })).createWritable();
       return { write: (bytes) => writable.write(bytes), close: () => writable.close(), abort: () => writable.abort().catch(() => undefined) };
     });
   }
 }
 
-/** 지금 목록의 파일을 한꺼번에 저장하는 버튼. 웹은 폴더에 하나씩, 휴대폰은 zip 하나로 묶어 공유창에 넘긴다. */
-export function SaveAllButton({ theme, files, cwd }: { theme: PluginTheme; files: { path: string; size: number }[]; cwd?: string | null }) {
+/** 웹: 여러 파일을 다 받아 공유창 하나로 넘긴다. 너무 오래 걸려 막히면 다시 누를 때 넘긴다. */
+let readyAll: { key: string; files: unknown[] } | null = null;
+async function shareAllOnWeb(files: { path: string; size?: number }[], cwd: string | null | undefined, again: () => void): Promise<void> {
+  const key = files.map((file) => file.path).join("\n");
+  let list = readyAll?.key === key ? readyAll.files : null;
+  if (!list) {
+    list = [];
+    for (const file of files) {
+      const parts: Uint8Array[] = [];
+      let closed = false;
+      await downloadFile(file.path, file.size ?? 0, cwd, async () => ({
+        write: async (bytes) => void parts.push(bytes),
+        close: async () => void (closed = true),
+        abort: async () => void (parts.length = 0),
+      }));
+      if (!closed) return;
+      const name = baseName(file.path);
+      list.push(new web.File(parts, name, { type: typeOf(name) }));
+    }
+  }
+  try {
+    await web.navigator.share({ files: list });
+    readyAll = null;
+  } catch (error) {
+    const name = (error as { name?: string }).name;
+    if (name === "NotAllowedError") {
+      readyAll = { key, files: list };
+      again();
+    } else if (name !== "AbortError") throw error;
+  }
+}
+
+/**
+ * 여러 파일을 한꺼번에 저장·공유하는 버튼.
+ * 웹은 "모두 저장"(폴더에 하나씩)과 "모두 공유"(공유창 하나) 두 개, 휴대폰은 zip 하나로 묶어 공유창에 넘기는 버튼 하나.
+ */
+export function SaveAllButton({ theme, files, cwd }: { theme: PluginTheme; files: { path: string; size?: number }[]; cwd?: string | null }) {
   const toast = useToast();
   const zip = useRpc(zipRpc);
   const [open, setOpen] = useState(false);
   if (files.length < 2) return null;
-  const press = () => {
-    if (!isWeb) return setOpen(true);
-    void saveAllOnWeb(files, cwd).catch((error: unknown) => toast.error(error instanceof Error ? error.message : String(error)));
-  };
+  const fail = (error: unknown) => toast.error(error instanceof Error ? error.message : String(error));
+  if (isWeb) {
+    return (
+      <>
+        <IconButton theme={theme} icon="Download" size="sm" label={`모두 저장 (${files.length}개)`} onPress={() => void saveAllOnWeb(files, cwd).catch(fail)} />
+        {webCanShare ? (
+          <IconButton
+            theme={theme}
+            icon="Share2"
+            size="sm"
+            label={`모두 공유 (${files.length}개)`}
+            onPress={() => void shareAllOnWeb(files, cwd, () => toast.show("다 받았어요. 한 번 더 누르면 공유해요.", { durationMs: 4000 })).catch(fail)}
+          />
+        ) : null}
+      </>
+    );
+  }
   return (
     <>
-      <IconButton theme={theme} icon="Download" size="sm" label={`모두 저장 (${files.length}개)`} onPress={press} />
+      <IconButton theme={theme} icon="Share2" size="sm" label={`모두 저장·공유 (${files.length}개)`} onPress={() => setOpen(true)} />
       {open ? (
         <NativeShare
           theme={theme}

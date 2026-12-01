@@ -1057,6 +1057,7 @@ function ImageViewer({ theme, compact, info, workspaceId, workspaceRoot, agentId
   const [uri, setUri] = useState<string | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
   const [actualSize, setActualSize] = useState(false);
+  const [zoom, setZoom] = useState(false);
   const inline = variant === "inline";
 
   useEffect(() => {
@@ -1126,7 +1127,7 @@ function ImageViewer({ theme, compact, info, workspaceId, workspaceRoot, agentId
           ) : null}
         </View>
       ) : (
-        <Pressable onPress={() => !inline && setActualSize(true)} accessibilityLabel={t("viewer.actualSize")}>
+        <Pressable onPress={() => (inline ? setZoom(true) : setActualSize(true))} accessibilityLabel={t("viewer.actualSize")}>
           <Image source={{ uri }} resizeMode="contain" style={{ width: "100%", aspectRatio: aspect, maxHeight, borderRadius: inline ? 8 : 10, backgroundColor: colors.surface1 }} />
         </Pressable>
       )}
@@ -1138,7 +1139,33 @@ function ImageViewer({ theme, compact, info, workspaceId, workspaceRoot, agentId
           {actions}
         </View>
       ) : null}
+      {uri ? <ZoomModal title={info.name} uri={uri} aspect={aspect} open={zoom} onOpenChange={setZoom} /> : null}
       {!inline ? <ReviewBox theme={theme} target={{ info, time: 0, inPoint: null, outPoint: null }} workspaceId={workspaceId} workspaceRoot={workspaceRoot} agentId={agentId} /> : null}
     </View>
+  );
+}
+
+/** 이미지를 크게 띄우는 창. 휴대폰은 두 손가락으로 확대하고, 웹은 눌러서 원본 크기로 본다. */
+function ZoomModal({ title, uri, aspect, open, onOpenChange }: { title: string; uri: string; aspect: number; open: boolean; onOpenChange(open: boolean): void }) {
+  const [box, setBox] = useState<{ width: number; height: number } | null>(null);
+  const [big, setBig] = useState(false);
+  const fit = box ? fitBox(box, aspect) : null;
+  const size = fit && big ? { width: fit.width * 2.5, height: fit.height * 2.5 } : fit;
+  return (
+    <Modal title={title} open={open} onOpenChange={onOpenChange}>
+      <Modal.Content scrollable={false} contentContainerStyle={{ padding: 0 }} style={{ flex: 1 }}>
+        <View style={{ flex: 1, minHeight: 300 }} onLayout={(event) => setBox({ width: event.nativeEvent.layout.width, height: event.nativeEvent.layout.height })}>
+          {size ? (
+            <ScrollView maximumZoomScale={5} minimumZoomScale={1} centerContent horizontal={isWeb && big} contentContainerStyle={{ flexGrow: 1, alignItems: "center", justifyContent: "center" }}>
+              <ScrollView contentContainerStyle={{ flexGrow: 1, alignItems: "center", justifyContent: "center" }} scrollEnabled={isWeb && big}>
+                <Pressable onPress={() => isWeb && setBig((value) => !value)}>
+                  <Image source={{ uri }} resizeMode="contain" style={size} />
+                </Pressable>
+              </ScrollView>
+            </ScrollView>
+          ) : null}
+        </View>
+      </Modal.Content>
+    </Modal>
   );
 }

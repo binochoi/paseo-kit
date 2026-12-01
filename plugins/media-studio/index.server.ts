@@ -133,8 +133,8 @@ export default function contribute(server: PluginServerContext) {
   server.handle(loudnessRpc, async ({ path: file, cwd }) => loudness(await locate(file, cwd)));
   server.handle(imageRpc, async ({ path: file, cwd, maxSize }) => image(await locate(file, cwd), maxSize));
 
-  server.handle(streamOpenRpc, async ({ path: file, cwd, start, quality, h264 }) =>
-    streamer.open({ location: await locate(file, cwd), start, quality, h264, hardware: current.hardwareEncoding }),
+  server.handle(streamOpenRpc, async ({ path: file, cwd, start, quality, h264, bridge }) =>
+    streamer.open({ location: await locate(file, cwd), start, quality, h264, bridge, hardware: current.hardwareEncoding }),
   );
   server.handle(streamReadRpc, ({ sessionId }) => streamer.read(sessionId));
   server.handle(streamCloseRpc, ({ sessionId }) => {

@@ -9,7 +9,7 @@ import { Modal, useToast } from "@getpaseo/plugin/client/ui";
 import { useEffect, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { baseName } from "../shared/media";
-import { pieceRpc, type MediaInfo } from "../shared/rpc";
+import { pieceRpc, zipRpc, type MediaInfo } from "../shared/rpc";
 import { downloadFile } from "./transfers";
 import { IconButton } from "./ui";
 import { base64ToBytes, bytesToBase64, isWeb } from "./web";
@@ -73,7 +73,7 @@ export function ShareButton({ theme, info, cwd, size }: { theme: PluginTheme; in
   return (
     <>
       <IconButton theme={theme} icon="Share2" label="공유" onPress={press} size={size} />
-      {open ? <NativeShare theme={theme} info={info} cwd={cwd} onClose={() => setOpen(false)} /> : null}
+      {open ? <NativeShare theme={theme} target={{ name: info.name, prepare: async () => info }} cwd={cwd} onClose={() => setOpen(false)} /> : null}
     </>
   );
 }
@@ -108,7 +108,13 @@ function openCacheFile(name: string) {
   };
 }
 
-function NativeShare({ theme, info, cwd, onClose }: { theme: PluginTheme; info: MediaInfo; cwd?: string | null; onClose(): void }) {
+/** 공유할 파일. 이름, 크기와, 서버에서 받을 경로를 준비하는 방법. */
+interface Target {
+  name: string;
+  prepare(): Promise<{ path: string; size: number }>;
+}
+
+function NativeShare({ theme, target, cwd, onClose }: { theme: PluginTheme; target: Target; cwd?: string | null; onClose(): void }) {
   const piece = useRpc(pieceRpc);
   const [text, setText] = useState("받는 중");
   const [uri, setUri] = useState<string | null>(null);
@@ -118,7 +124,8 @@ function NativeShare({ theme, info, cwd, onClose }: { theme: PluginTheme; info: 
   useEffect(() => {
     let stop = false;
     void (async () => {
-      const file = openCacheFile(info.name);
+      const info = await target.prepare();
+      const file = openCacheFile(target.name);
       const count = Math.max(1, Math.ceil(info.size / PIECE_BYTES));
       const got: (Uint8Array | undefined)[] = [];
       let next = 0;
@@ -150,13 +157,13 @@ function NativeShare({ theme, info, cwd, onClose }: { theme: PluginTheme; info: 
   const share = () => {
     if (!uri) return;
     if (!expo.ExpoSharing) return setText("이 앱에서는 공유창을 열 수 없어요.");
-    expo.ExpoSharing.shareAsync(uri, { mimeType: typeOf(info.name), dialogTitle: info.name }).then(onClose, (e: unknown) =>
+    expo.ExpoSharing.shareAsync(uri, { mimeType: typeOf(target.name), dialogTitle: target.name }).then(onClose, (e: unknown) =>
       setText(`실패: ${e instanceof Error ? e.message : String(e)}`),
     );
   };
 
   return (
-    <Modal title={`공유 · ${baseName(info.path)}`} open onOpenChange={(value) => !value && onClose()}>
+    <Modal title={`공유 · ${target.name}`} open onOpenChange={(value) => !value && onClose()}>
       <Modal.Content scrollable={false}>
         <View style={{ gap: 10 }}>
           <Text style={{ color: colors.foregroundMuted, fontSize: 12 }}>{text}</Text>
@@ -171,5 +178,50 @@ function NativeShare({ theme, info, cwd, onClose }: { theme: PluginTheme; info: 
         </View>
       </Modal.Content>
     </Modal>
+  );
+}
+
+/** 웹: 폴더를 한 번 고르면 그 안에 다 쓴다. 폴더를 고를 수 없는 브라우저는 하나씩 내려받는다. */
+async function saveAllOnWeb(files: { path: string; size: number }[], cwd?: string | null): Promise<void> {
+  let dir: any = null;
+  try {
+    dir = (await web.showDirectoryPicker?.({ mode: "readwrite" })) ?? null;
+  } catch (error) {
+    if ((error as { name?: string }).name === "AbortError") return;
+  }
+  for (const file of files) {
+    if (!dir) {
+      await downloadFile(file.path, file.size, cwd);
+      continue;
+    }
+    await downloadFile(file.path, file.size, cwd, async (name) => {
+      const writable = await (await dir.getFileHandle(name, { create: true })).createWritable();
+      return { write: (bytes) => writable.write(bytes), close: () => writable.close(), abort: () => writable.abort().catch(() => undefined) };
+    });
+  }
+}
+
+/** 지금 목록의 파일을 한꺼번에 저장하는 버튼. 웹은 폴더에 하나씩, 휴대폰은 zip 하나로 묶어 공유창에 넘긴다. */
+export function SaveAllButton({ theme, files, cwd }: { theme: PluginTheme; files: { path: string; size: number }[]; cwd?: string | null }) {
+  const toast = useToast();
+  const zip = useRpc(zipRpc);
+  const [open, setOpen] = useState(false);
+  if (files.length < 2) return null;
+  const press = () => {
+    if (!isWeb) return setOpen(true);
+    void saveAllOnWeb(files, cwd).catch((error: unknown) => toast.error(error instanceof Error ? error.message : String(error)));
+  };
+  return (
+    <>
+      <IconButton theme={theme} icon="Download" size="sm" label={`모두 저장 (${files.length}개)`} onPress={press} />
+      {open ? (
+        <NativeShare
+          theme={theme}
+          target={{ name: `미디어 ${files.length}개.zip`, prepare: () => zip({ paths: files.map((file) => file.path), cwd }) }}
+          cwd={cwd}
+          onClose={() => setOpen(false)}
+        />
+      ) : null}
+    </>
   );
 }

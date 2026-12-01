@@ -1,3 +1,4 @@
+import { makeZip } from "./server/zip";
 import { promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -6,6 +7,7 @@ import type { PluginServerContext } from "@getpaseo/plugin/server";
 import { formatTimecode } from "./shared/media";
 import {
   directRpc,
+  zipRpc,
   CHUNK_BYTES,
   pieceRpc,
   downloadCloseRpc,
@@ -177,6 +179,7 @@ export default function contribute(server: PluginServerContext) {
     return {};
   });
   const direct = createDirectServer();
+  server.handle(zipRpc, ({ paths, cwd }) => makeZip(paths, cwd));
   server.handle(directRpc, async ({ path: file, cwd }) => {
     const location = await locate(file, cwd);
     return { urls: location.host.remote ? [] : await direct.urlsFor(location.path) };

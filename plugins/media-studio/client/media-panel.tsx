@@ -14,6 +14,7 @@ import { useEntryPoster } from "./queries";
 import { clearFinishedTransfers, dismissTransfer, onUploaded, useOpenRequest, useTransfers, type Transfer } from "./state";
 import type { WebFile } from "./web";
 import { discardPending, matchesPending, resumePending, uploadFiles } from "./transfers";
+import { SaveAllButton } from "./share";
 import { Button, Chip, IconButton, Kbd, Message, NO_OUTLINE, ProgressBar, Segmented, kindIcon, timeAgo } from "./ui";
 import { attachDropTarget, focusIsFree, isShown, isWeb, listenForKeys, pickFiles } from "./web";
 
@@ -522,6 +523,7 @@ export function MediaPanel({ theme, layout, workspaceId, tab }: PluginWorkspaceP
           {listing.data ? <Text style={{ color: colors.foregroundMuted, fontSize: 12, fontVariant: ["tabular-nums"] }}>{counts.all}</Text> : null}
           <View style={{ flex: 1 }} />
           <IconButton theme={theme} icon="RefreshCw" size="sm" label={t("panel.refresh")} onPress={() => void listing.refetch()} />
+          <SaveAllButton theme={theme} files={fileEntries} />
           {isWeb ? (
             <Button theme={theme} compact primary icon="Upload" label={t("panel.upload")} disabled={!uploadDir} onPress={() => void pickFiles().then(startUpload)} />
           ) : null}

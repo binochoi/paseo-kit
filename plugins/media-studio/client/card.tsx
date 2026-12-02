@@ -14,7 +14,7 @@ import { IconButton, kindIcon } from "./ui";
 
 function Tile({ theme, path, cwd, selected, onPress }: { theme: PluginTheme; path: string; cwd: string | null; selected: boolean; onPress(): void }) {
   const probe = useProbe(path, cwd);
-  const poster = usePoster(probe.data, 320);
+  const poster = usePoster(probe.data, 640);
   const { colors } = theme;
   const kind = probe.data?.kind ?? mediaKindOf(path) ?? "video";
   return (

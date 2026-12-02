@@ -1145,6 +1145,23 @@ function ImageViewer({ theme, compact, info, workspaceId, workspaceRoot, agentId
   );
 }
 
+const MAX_ZOOM = 5;
+
+/** 휴대폰은 놓인 크기만큼만 그림을 읽어 확대하면 흐려진다. 크게 놓고 줄여 보여 원본 화질을 지킨다. */
+function SharpImage({ uri, size }: { uri: string; size: { width: number; height: number } }) {
+  const width = size.width * MAX_ZOOM;
+  const height = size.height * MAX_ZOOM;
+  return (
+    <View style={size}>
+      <Image
+        source={{ uri }}
+        resizeMode="contain"
+        style={{ position: "absolute", left: (size.width - width) / 2, top: (size.height - height) / 2, width, height, transform: [{ scale: 1 / MAX_ZOOM }] }}
+      />
+    </View>
+  );
+}
+
 /** 이미지를 크게 띄우는 창. 휴대폰은 두 손가락으로 확대하고, 웹은 눌러서 원본 크기로 본다. */
 function ZoomModal({ title, uri, aspect, open, onOpenChange }: { title: string; uri: string; aspect: number; open: boolean; onOpenChange(open: boolean): void }) {
   const [box, setBox] = useState<{ width: number; height: number } | null>(null);
@@ -1156,10 +1173,10 @@ function ZoomModal({ title, uri, aspect, open, onOpenChange }: { title: string; 
       <Modal.Content scrollable={false} contentContainerStyle={{ padding: 0 }} style={{ flex: 1 }}>
         <View style={{ flex: 1, minHeight: 300 }} onLayout={(event) => setBox({ width: event.nativeEvent.layout.width, height: event.nativeEvent.layout.height })}>
           {size ? (
-            <ScrollView maximumZoomScale={5} minimumZoomScale={1} centerContent horizontal={isWeb && big} contentContainerStyle={{ flexGrow: 1, alignItems: "center", justifyContent: "center" }}>
+            <ScrollView maximumZoomScale={MAX_ZOOM} minimumZoomScale={1} centerContent horizontal={isWeb && big} contentContainerStyle={{ flexGrow: 1, alignItems: "center", justifyContent: "center" }}>
               <ScrollView contentContainerStyle={{ flexGrow: 1, alignItems: "center", justifyContent: "center" }} scrollEnabled={isWeb && big}>
                 <Pressable onPress={() => isWeb && setBig((value) => !value)}>
-                  <Image source={{ uri }} resizeMode="contain" style={size} />
+                  {isWeb ? <Image source={{ uri }} resizeMode="contain" style={size} /> : <SharpImage uri={uri} size={size} />}
                 </Pressable>
               </ScrollView>
             </ScrollView>

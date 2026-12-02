@@ -1,7 +1,7 @@
 // The only module that touches browser globals. Every export checks Platform.OS and does nothing
 // elsewhere; the desktop app is a browser too. The plugin typechecks without the DOM library, so
 // this file declares just the parts of the browser it uses.
-import { createElement, type ReactElement } from "react";
+import { createElement, useEffect, useState, type ReactElement } from "react";
 import { Platform } from "react-native";
 import { snapToFrame } from "../shared/media";
 
@@ -499,8 +499,24 @@ function trace(message: string): void {
   if ((globalThis as { __mediaStudioDebug?: boolean }).__mediaStudioDebug) console.log(`media-studio stream: @${Math.round(performance.now())} ${message}`);
 }
 
-/** Full screen for the element behind a view; ignored where the browser refuses. */
-export function toggleFullscreen(element: unknown): void {
+/** Whether the element behind `ref` is the one in full screen. */
+export function useIsFullscreen(ref: { readonly current: unknown }): boolean {
+  const [full, setFull] = useState(false);
+  useEffect(() => {
+    if (!isWeb) return;
+    const doc = document as unknown as Listenable & { fullscreenElement: unknown };
+    const update = () => setFull(!!ref.current && doc.fullscreenElement === ref.current);
+    doc.addEventListener("fullscreenchange", update);
+    return () => doc.removeEventListener("fullscreenchange", update);
+  }, [ref]);
+  return full;
+}
+
+/**
+ * Full screen for the element behind a view. iPhone browsers only allow it for the video itself,
+ * which opens the system player with its own seek bar.
+ */
+export function toggleFullscreen(element: unknown, video?: unknown): void {
   if (!isWeb || !element) return;
   const doc = document as unknown as { fullscreenElement: unknown; exitFullscreen?: () => Promise<void> };
   if (doc.fullscreenElement) {
@@ -508,7 +524,8 @@ export function toggleFullscreen(element: unknown): void {
     return;
   }
   const target = element as { requestFullscreen?: () => Promise<void> };
-  void target.requestFullscreen?.().catch(() => undefined);
+  if (target.requestFullscreen) void target.requestFullscreen().catch(() => undefined);
+  else (video as { webkitEnterFullscreen?: () => void } | null)?.webkitEnterFullscreen?.();
 }
 
 /** Calls `callback` with the media time of every presented frame while the element plays. */
@@ -741,6 +758,13 @@ export function listenForKeys(handler: (key: KeyInfo) => boolean): () => void {
   };
   window.addEventListener("keydown", listener);
   return () => window.removeEventListener("keydown", listener);
+}
+
+/** Calls `callback` on every key press, also those a player already handled. */
+export function watchKeys(callback: () => void): () => void {
+  if (!isWeb) return () => {};
+  window.addEventListener("keydown", callback);
+  return () => window.removeEventListener("keydown", callback);
 }
 
 /** JSON from the browser's local storage, or null where there is none (native apps, private mode). */

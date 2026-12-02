@@ -8,6 +8,7 @@ import type { cardSchema } from "../shared/cards";
 import { baseName, formatDuration, mediaKindOf } from "../shared/media";
 import { messages } from "./i18n";
 import { MediaViewer } from "./player";
+import { SaveAllButton } from "./share";
 import { usePoster, useProbe } from "./queries";
 import { openInMediaPanel } from "./state";
 import { IconButton, kindIcon } from "./ui";
@@ -104,6 +105,7 @@ export function MediaCard({ agentId, item, theme, layout }: PluginTimelineItemPr
             </Text>
           ) : null}
         </View>
+        <SaveAllButton theme={theme} files={data.paths.map((path) => ({ path }))} cwd={cwd} />
         {workspaceId ? <IconButton theme={theme} icon="PanelRightOpen" size="sm" label={t("card.openPanel")} onPress={() => open(null)} /> : null}
       </View>
       {data.note?.trim() ? <Text style={{ color: colors.foreground, fontSize: 13, lineHeight: 19 }}>{data.note.trim()}</Text> : null}

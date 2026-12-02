@@ -328,6 +328,13 @@ export const pieceRpc = defineRpc({
   output: z.object({ base64: z.string(), size: z.number() }),
 });
 
+/** 여러 파일을 zip 하나로 묶는다. 휴대폰에서 한꺼번에 저장할 때 쓴다. */
+export const zipRpc = defineRpc({
+  name: "media.zip",
+  input: z.object({ paths: z.array(z.string().min(1)).min(1), cwd: z.string().nullish() }),
+  output: z.object({ path: z.string(), size: z.number() }),
+});
+
 /** 같은 와이파이에서 휴대폰이 바로 받을 주소들. 원격(SSH) 파일은 빈 목록. */
 export const directRpc = defineRpc({
   name: "media.direct",

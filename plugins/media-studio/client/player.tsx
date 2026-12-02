@@ -4,6 +4,7 @@ import { Icon, Modal, TextInput, copyText, useToast } from "@getpaseo/plugin/cli
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ActivityIndicator, Image, Platform, Pressable, ScrollView, Text, View } from "react-native";
+import { FullControls } from "./fullscreen";
 import { NativePlayer } from "./native-player";
 import { formatBytes, formatDuration, formatFps, formatTimecode, formatTimecodeShort, parseTimecode, relativeTo, snapToFrame } from "../shared/media";
 import { imageRpc, loudnessRpc, streamCloseRpc, streamOpenRpc, streamReadRpc, type MediaInfo, type Quality, type ReviewNote } from "../shared/rpc";
@@ -28,6 +29,7 @@ import {
   supportsH264,
   supportsStreaming,
   toggleFullscreen,
+  useIsFullscreen,
   watchFrames,
   type KeyInfo,
   type StreamSession,
@@ -446,6 +448,7 @@ function Player({ theme, compact, info, workspaceId, workspaceRoot, agentId, var
     setGoto(!current || current.fresh ? char : current.text + char);
   };
   const surfaceRef = useRef<View>(null);
+  const full = useIsFullscreen(surfaceRef);
   const rootRef = useRef<View>(null);
   const identity = useMemo(() => Symbol("player"), []);
   const loopRef = useRef({ loop, inPoint, outPoint });
@@ -616,6 +619,17 @@ function Player({ theme, compact, info, workspaceId, workspaceRoot, agentId, var
     if (inPoint !== null && inPoint >= at) setInPoint(null);
   };
 
+  const onSeek = (target: number) => {
+    activePlayer = identity;
+    seek(target);
+  };
+  const onScrub = (target: number | null) => {
+    setScrub(target);
+    if (target !== null && video && streaming && buffered.some(([start, end]) => target >= start && target <= end)) video.currentTime = target;
+  };
+  const nextRate = () => setRate(RATES[(RATES.indexOf(rate) + 1) % RATES.length]!);
+  const toggleMute = () => setMuted((value) => !value);
+
   /** Opens the other file at this moment, still playing if this one was. */
   const flipToCompare = () => {
     if (!compare) return;
@@ -658,7 +672,7 @@ function Player({ theme, compact, info, workspaceId, workspaceRoot, agentId, var
       return true;
     }
     // Typing a number jumps there, as in an editor's timeline.
-    if (!inline && streaming && /^[\d+-]$/.test(key.key)) {
+    if (!inline && !full && streaming && /^[\d+-]$/.test(key.key)) {
       video.pause();
       setGoto(key.key);
       return true;
@@ -700,9 +714,10 @@ function Player({ theme, compact, info, workspaceId, workspaceRoot, agentId, var
         seek(Math.max(0, duration - frameStep));
         return true;
       case "KeyF":
-        toggleFullscreen(surfaceRef.current);
+        toggleFullscreen(surfaceRef.current, video);
         return true;
       case "KeyT":
+        if (full) return false;
         video.pause();
         setGoto(formatTimecode(timeRef.current, fps), true);
         return true;
@@ -847,12 +862,35 @@ function Player({ theme, compact, info, workspaceId, workspaceRoot, agentId, var
                 <View style={{ width: 52, height: 52, borderRadius: 26, backgroundColor: "rgba(0,0,0,0.45)", alignItems: "center", justifyContent: "center" }}>
                   <ActivityIndicator color="#fff" />
                 </View>
-              ) : !playing && scrub === null ? (
+              ) : !playing && scrub === null && !full ? (
                 <View style={{ width: inline ? 52 : 64, height: inline ? 52 : 64, borderRadius: 32, backgroundColor: "rgba(0,0,0,0.5)", alignItems: "center", justifyContent: "center" }}>
                   <Icon name="Play" size={inline ? 22 : 28} color="#fff" />
                 </View>
               ) : null}
             </Pressable>
+          ) : null}
+          {full ? (
+            <FullControls
+              title={info.name}
+              duration={duration}
+              time={time}
+              buffered={buffered}
+              inPoint={inPoint}
+              outPoint={outPoint}
+              thumb={hoverFrame.data ?? null}
+              aspect={aspect}
+              playing={playing}
+              busy={!!error || waiting || !session || pendingSeek !== null}
+              muted={muted}
+              rate={rate}
+              onSeek={onSeek}
+              onScrub={onScrub}
+              onHover={setHover}
+              onPlay={togglePlay}
+              onMute={toggleMute}
+              onRate={nextRate}
+              onExit={() => toggleFullscreen(surfaceRef.current)}
+            />
           ) : null}
         </View>
         </View>
@@ -877,17 +915,8 @@ function Player({ theme, compact, info, workspaceId, workspaceRoot, agentId, var
             markers={inline ? undefined : (notes.data ?? []).filter((note) => note.fileModifiedAt === info.modifiedAt).map((note) => ({ time: note.inPoint ?? note.time, end: note.inPoint !== null ? note.outPoint : null }))}
             compact={inline}
             hoverUri={hoverFrame.data ?? null}
-            onSeek={(target) => {
-              activePlayer = identity;
-              seek(target);
-            }}
-            onScrub={(target) => {
-              setScrub(target);
-              if (target !== null && video && streaming) {
-                const inside = buffered.some(([start, end]) => target >= start && target <= end);
-                if (inside) video.currentTime = target;
-              }
-            }}
+            onSeek={onSeek}
+            onScrub={onScrub}
             onHover={setHover}
           />
         ) : null}
@@ -965,8 +994,8 @@ function Player({ theme, compact, info, workspaceId, workspaceRoot, agentId, var
             <IconButton theme={theme} icon="Repeat" size="sm" active={loop} label={t("viewer.loop")} onPress={() => setLoop((value) => !value)} />
             {!inline ? (
               <>
-                <TextToggle theme={theme} label={`${rate}×`} active={rate !== 1} accessibilityLabel={t("viewer.speed")} onPress={() => setRate(RATES[(RATES.indexOf(rate) + 1) % RATES.length]!)} />
-                <IconButton theme={theme} icon={muted ? "VolumeX" : "Volume2"} size="sm" active={muted} label={t("viewer.mute")} onPress={() => setMuted((value) => !value)} />
+                <TextToggle theme={theme} label={`${rate}×`} active={rate !== 1} accessibilityLabel={t("viewer.speed")} onPress={nextRate} />
+                <IconButton theme={theme} icon={muted ? "VolumeX" : "Volume2"} size="sm" active={muted} label={t("viewer.mute")} onPress={toggleMute} />
                 {info.hasVideo ? (
                   <TextToggle
                     theme={theme}
@@ -977,9 +1006,9 @@ function Player({ theme, compact, info, workspaceId, workspaceRoot, agentId, var
                   />
                 ) : null}
                 {info.hasVideo ? <IconButton theme={theme} icon="Frame" size="sm" active={guides} label={t("viewer.guides")} onPress={toggleGuides} /> : null}
-                {info.hasVideo ? <IconButton theme={theme} icon="Maximize" size="sm" label={t("viewer.fullscreen")} onPress={() => toggleFullscreen(surfaceRef.current)} /> : null}
               </>
             ) : null}
+            {info.hasVideo ? <IconButton theme={theme} icon="Maximize" size="sm" label={t("viewer.fullscreen")} onPress={() => toggleFullscreen(surfaceRef.current, video)} /> : null}
           </View>
         ) : null}
         {inline ? (

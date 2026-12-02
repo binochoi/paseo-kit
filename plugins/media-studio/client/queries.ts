@@ -88,16 +88,24 @@ export function useWaveform(info: MediaInfo | undefined, buckets: number) {
   });
 }
 
-/** The frame at `time`, rounded to a tenth of a second so scrubbing reuses requests. */
+/**
+ * The frame at `time`, rounded to a tenth of a second so scrubbing reuses requests. While one frame
+ * loads, only the latest time waits: a drag asking for every frame it passes would hold up the video.
+ */
 export function useFrame(info: MediaInfo | undefined, time: number | null, width: number) {
   const frame = useRpc(frameRpc);
   const rounded = time === null ? null : Math.round(time * 10) / 10;
-  return useQuery({
-    queryKey: ["media-studio", "frame", info?.path, info?.modifiedAt, rounded, width],
-    queryFn: async () => dataUri(await frame({ path: info!.path, time: rounded!, width })),
-    enabled: !!info && info.hasVideo && rounded !== null,
+  const [asked, setAsked] = useState(rounded);
+  const query = useQuery({
+    queryKey: ["media-studio", "frame", info?.path, info?.modifiedAt, asked, width],
+    queryFn: async () => dataUri(await frame({ path: info!.path, time: asked!, width })),
+    enabled: !!info && info.hasVideo && asked !== null,
     staleTime: Number.POSITIVE_INFINITY,
     placeholderData: (previous) => previous,
     retry: false,
   });
+  useEffect(() => {
+    if (!query.isFetching) setAsked(rounded);
+  }, [rounded, query.isFetching]);
+  return query;
 }
